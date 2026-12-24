@@ -6,6 +6,7 @@ descent with momentum on it. Nothing is placed by hand except the labels.
 
 Run `python draw.py` to regenerate assets/. Requires numpy and contourpy.
 """
+import re
 from pathlib import Path
 
 import numpy as np
@@ -15,8 +16,31 @@ LAYERS, DZ = 17, 10.5  # number of printed layers and their height in pixels
 A, B = 372, 186        # half width and half depth of the isometric tile
 
 THEMES = {
-    "light": dict(bg="#ffffff", ink="#1f2328", soft="#59636e", low="#0b4a5a", high="#d3ece4", bed="#e4e9ec", path="#e8590c"),
-    "dark": dict(bg="#0d1117", ink="#f0f6fc", soft="#9198a1", low="#0c3b49", high="#9fe3d6", bed="#1c242d", path="#ff922b"),
+    "light": dict(card="#edf4f2", ink="#1f2328", soft="#46525c", low="#0b4a5a", high="#d3ece4", bed="#e4e9ec", path="#e8590c", mark="#c2410c", number="#ffffff"),
+    "dark": dict(card="#131c23", ink="#f0f6fc", soft="#b1bac4", low="#0c3b49", high="#9fe3d6", bed="#1c242d", path="#ff922b", mark="#ff922b", number="#16191d"),
+}
+
+# The three steps of the header: school, then one short line. The last one is only planned.
+SCHOOLS = {
+    "en": [
+        ("Lycée Chateaubriand", "Preparatory classes, 2023–2025"),
+        ("École Centrale de Lille", "Engineering degree, since 2025"),
+        ("KTH", "Machine Learning, planned for 2027"),
+    ],
+    "fr": [
+        ("Lycée Chateaubriand", "Prépa MPSI-MP, 2023-2025"),
+        ("École Centrale de Lille", "Formation d'ingénieur, depuis 2025"),
+        ("KTH", "Machine Learning, prévu en 2027"),
+    ],
+}
+TITLES = {
+    "en": "Morgan Combot. A drone flies down a relief, from Lycée Chateaubriand to École Centrale de Lille, with KTH ahead.",
+    "fr": "Morgan Combot. Un drone descend un relief, du Lycée Chateaubriand à l'École Centrale de Lille, avec KTH pour la suite.",
+}
+# Header layouts. relief: x, y, scale. The tall one is for phones.
+LAYOUTS = {
+    "wide": dict(size=(1200, 560), relief=(850, 216, .80), name=(52, 116, 72), rows=(74, 252, 104), school=36, note=26, drone=1.15),
+    "tall": dict(size=(560, 800), relief=(280, 262, .64), name=(28, 84, 66), rows=(50, 560, 88), school=32, note=25, drone=1.35),
 }
 
 
@@ -178,39 +202,66 @@ def flyer(points, lift, scale):
     return shadow, body
 
 
-def hero(c):
+def marker(c, x, y, n, r, planned=False):
+    """A numbered stop, the same on the relief and in the list. Hollow if only planned."""
+    fill, ink = (c["card"], c["ink"]) if planned else (c["mark"], c["number"])
+    return (
+        f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r:.1f}" fill="{fill}" stroke="{c["mark"]}" stroke-width="{r * .2:.1f}"/>'
+        f'<text x="{x:.1f}" y="{y + r * .42:.1f}" font-size="{r * 1.2:.1f}" font-weight="700" text-anchor="middle" fill="{ink}">{n}</text>'
+    )
+
+
+def hero(c, lang, layout):
     track = descend((0.05, 0.42), lr=0.005, momentum=0.905, steps=200)
     track = track[:int(np.argmax(np.hypot(*(track - track_minimum()).T) < 0.02)) + 1]
-    lille = int(np.argmax(track[:, 0] > 0.45))
-    done, ahead = on_surface(track[:lille + 1]), on_surface(track[lille:])
-    shadow, body = flyer(done, 58, 1.05)
-    stops = [
-        (done[0], "Rennes", "2023 · prépa", -62, -62, "end", c["ink"], c["soft"]),
-        (done[-1], "Lille", "2025 · Centrale", -66, 44, "middle", "#ffffff", "#c3dde0"),
-        (ahead[-1], "Stockholm", "2027 · KTH", 0, -48, "middle", "#ffffff", "#c3dde0"),
-    ]
-    labels = ""
-    for i, ((x, y), city, note, dx, dy, anchor, strong, light) in enumerate(stops):
-        labels += (
-            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="8" fill="{c["bg"] if i == 2 else c["path"]}" stroke="{c["path"]}" stroke-width="4"/>'
-            f'<g text-anchor="{anchor}">'
-            f'<text x="{x + dx:.1f}" y="{y + dy:.1f}" font-size="29" font-weight="700" fill="{strong}">{city}</text>'
-            f'<text x="{x + dx:.1f}" y="{y + dy + 26:.1f}" font-size="22" fill="{light}">{note}</text></g>'
-        )
+    now = int(np.argmax(track[:, 0] > 0.45))
+    done, ahead = on_surface(track[:now + 1]), on_surface(track[now:])
+    f = LAYOUTS[layout]
+    (w, h), (rx, ry, scale), (nx, ny, size), (lx, ly, step) = f["size"], f["relief"], f["name"], f["rows"]
+    lift = 62 * f["drone"]
+    shadow, body = flyer(done, lift, f["drone"])
+    r = 19
+    stops = "".join(marker(c, *p, i + 1, r / scale, i == 2) for i, p in enumerate((done[0], done[-1], ahead[-1])))
     moving = (
         ".late{animation:show .6s 1.9s both}.ahead{animation:show .8s 5.4s both}"
         ".done{stroke-dasharray:1;animation:trace 5.4s linear both}"
         ".fly{animation:fly 5.4s linear both}.shade{animation:shade 5.4s linear both}"
-        + trace(2.2, 5.2, 5.4) + flight("fly", done, 58, 2.2, 5.2, 5.4) + flight("shade", done, 0, 2.2, 5.2, 5.4)
+        + trace(2.2, 5.2, 5.4) + flight("fly", done, lift, 2.2, 5.2, 5.4) + flight("shade", done, 0, 2.2, 5.2, 5.4)
     )
-    stroke = f'fill="none" stroke="{c["path"]}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"'
+    stroke = f'fill="none" stroke="{c["path"]}" stroke-width="{5.5 / scale:.1f}" stroke-linecap="round" stroke-linejoin="round"'
+    rows = (
+        f'<path d="M{lx} {ly}v{step}" stroke="{c["mark"]}" stroke-width="4"/>'
+        f'<path d="M{lx} {ly + step + r + 10}v{step - 2 * r - 14}" stroke="{c["mark"]}" stroke-width="5" stroke-linecap="round" stroke-dasharray=".1 11"/>'
+    )
+    for i, (school, note) in enumerate(SCHOOLS[lang]):
+        y = ly + i * step
+        rows += (
+            marker(c, lx, y, i + 1, r, i == 2)
+            + f'<text x="{lx + 38}" y="{y + 7}" font-size="{f["school"]}" font-weight="700" fill="{c["ink"]}">{school}</text>'
+            f'<text x="{lx + 38}" y="{y + 7 + f["note"] * 1.3:.0f}" font-size="{f["note"]}" fill="{c["soft"]}">{note}</text>'
+        )
     return svg(
-        (-800, -190, 1214, 592), "Morgan Combot. A drone flies a gradient descent from Rennes to Lille, with Stockholm ahead.", "", moving,
-        terrain(c)
-        + f'<g class="ahead"><path d="{d(ahead)}" {stroke} stroke-dasharray=".1 13"/></g>'
-        + f'<path class="done" pathLength="1" d="{d(done)}" {stroke}/><g class="late">{shadow}{labels}</g><g class="late">{body}</g>'
-        + f'<g fill="{c["ink"]}" font-size="92" font-weight="700" letter-spacing="-3"><text x="-796" y="6">Morgan</text><text x="-796" y="100">Combot</text></g>'
+        (0, 0, w, h), TITLES[lang], "", moving,
+        f'<rect width="{w}" height="{h}" rx="20" fill="{c["card"]}"/>'
+        f'<g transform="translate({rx} {ry}) scale({scale})">'
+        + terrain(dict(c, bed=mix(c["card"], c["low"], .13)))
+        + f'<path class="ahead" d="{d(ahead)}" {stroke} stroke-dasharray=".1 {13 / scale:.0f}"/>'
+        + f'<path class="done" pathLength="1" d="{d(done)}" {stroke}/><g class="late">{shadow}{stops}{body}</g></g>'
+        + f'<text x="{nx}" y="{ny}" font-size="{size}" font-weight="700" letter-spacing="-2" fill="{c["ink"]}">Morgan Combot</text>{rows}'
     )
+
+
+def two_themes(light, dark):
+    """Merge two drawings that differ only by their colours into one file that follows the theme.
+
+    GitHub replaces any <source> rule that mentions the colour scheme, so a rule
+    cannot ask for "phone and dark". The phone header handles both by itself.
+    """
+    colour, names = re.compile(r"#[0-9a-f]{6}\b"), {}
+    pairs = zip(colour.findall(light), colour.findall(dark), strict=True)
+    merged = colour.sub(lambda _: f"var(--{names.setdefault(next(pairs), f'c{len(names)}')})", light)
+    first, second = ("".join(f"--{name}:{pair[k]};" for pair, name in names.items()) for k in (0, 1))
+    return merged.replace("<style>", f"<style>:root{{{first}}}@media (prefers-color-scheme:dark){{:root{{{second}}}}}", 1)
 
 
 def experiment(c, lr, title):
@@ -229,7 +280,7 @@ def experiment(c, lr, title):
     )
     x, y = goal
     return svg(
-        (-440, -250, 880, 660), title, "", moving.replace(".layer", ".none") + ".layer{animation:none}",
+        (-440, -215, 890, 625), title, "", moving.replace(".layer", ".none") + ".layer{animation:none}",
         terrain(c, printing=False)
         + f'<circle cx="{x:.1f}" cy="{y:.1f}" r="13" fill="none" stroke="#ffffff" stroke-width="10"/><circle cx="{x:.1f}" cy="{y:.1f}" r="13" fill="none" stroke="{c["path"]}" stroke-width="4"/>'
         + f'<g fill="{c["path"]}" opacity=".6">{dots}</g><path class="done" pathLength="1" d="{d(line)}" fill="none" stroke="{c["path"]}" stroke-width="5" stroke-linejoin="round"/>{shadow}{body}'
@@ -320,14 +371,18 @@ if __name__ == "__main__":
     out = Path(__file__).parent / "assets"
     out.mkdir(exist_ok=True)
     goal = np.array(track_minimum())
+    for lang in SCHOOLS:
+        both = (hero(THEMES[theme], lang, "tall") for theme in ("light", "dark"))
+        (out / f"hero-{lang}-tall.svg").write_text(two_themes(*both), encoding="utf-8", newline="\n")
     for theme, c in THEMES.items():
-        (out / f"hero-{theme}.svg").write_text(hero(c), encoding="utf-8")
+        for lang in SCHOOLS:
+            (out / f"hero-{lang}-wide-{theme}.svg").write_text(hero(c, lang, "wide"), encoding="utf-8", newline="\n")
         for name, lr in RATES.items():
             picture, track = experiment(c, lr, f"Gradient descent with a learning rate of {lr}")
-            (out / f"rate-{name}-{theme}.svg").write_text(picture, encoding="utf-8")
+            (out / f"rate-{name}-{theme}.svg").write_text(picture, encoding="utf-8", newline="\n")
             if theme == "light":
                 gap = np.hypot(*(track - goal).T)
                 print(f"{name}: lr={lr}, {len(track) - 1} steps, start gap {gap[0]:.2f}, end gap {gap[-1]:.3f}, within 0.03 at step {int(np.argmax(gap < .03))}, end {track[-1].round(2)}")
         for name, (shape, title) in OBJECTS.items():
             moving = ".rotor{animation:turn 5s linear infinite}"
-            (out / f"object-{name}-{theme}.svg").write_text(svg((-190, -215, 380, 325), title, "", moving, shape(c)), encoding="utf-8")
+            (out / f"object-{name}-{theme}.svg").write_text(svg((-170, -205, 340, 305), title, "", moving, shape(c)), encoding="utf-8", newline="\n")
